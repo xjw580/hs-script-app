@@ -22,91 +22,51 @@ import java.util.concurrent.TimeUnit
 object ScreenLogListener :
     AbstractLogListener(GAME_MODE_LOG_NAME, 0, 50L, TimeUnit.MILLISECONDS) {
 
-    private const val CURR_MODE_STR = "currMode="
-
-    private const val CURR_MODE_STR_LEN = CURR_MODE_STR.length
-
-    private const val NEXT_MODE_STR = "nextMode="
-
-    private const val NEXT_MODE_STR_LEN = NEXT_MODE_STR.length
-
     private val formatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSSSSSS")
 
-    override fun dealOldLog() {
-        var line: String?
-        var index = 0
-        var finalCurrMode: ModeEnum? = null
-        var finalNextMode: ModeEnum? = null
-        while (true) {
-            line = logFile!!.readLine()
-            if (line == null) break
-            if ((line.indexOf(CURR_MODE_STR).also { index = it }) != -1) {
-                finalCurrMode = ModeEnum.fromString(line.substring(index + CURR_MODE_STR_LEN))
-                finalNextMode = null
-            } else if ((line.indexOf(NEXT_MODE_STR).also { index = it }) != -1) {
-                val blankIndex = line.indexOf(" ", index)
-                finalNextMode = ModeEnum.fromString(line.substring(index + NEXT_MODE_STR_LEN, blankIndex))
-                finalCurrMode = null
-            }
-        }
-        finalCurrMode?.let {
-            Mode.currMode = finalCurrMode
-        } ?: let {
-            finalNextMode?.let {
-                Mode.nextMode = it
-            }
-        }
-
-    }
-
-    private var dealing = false
+    private val handler = ScreenLogHandler(::applyModeChange, ::resolveOtherLog)
 
     fun resetDealing() {
-        dealing = false
+        handler.resetDealing()
     }
 
+    override fun dealOldLog() {
+        logFile?.let { handler.readOldLog(it::readLine) }
+    }
 
     override fun dealNewLog() {
-        if (dealing) return
-        dealing = true
         logFile?.let {
-            var line: String?
-            while (!PauseStatus.isPause && WorkTimeListener.working) {
-                line = it.readLine()
-                if (line.isNullOrEmpty()) {
-                    break
-                }
-                resolveLog(line)
+            handler.readNewLog(it::readLine) {
+                !PauseStatus.isPause && WorkTimeListener.working
             }
         }
-        dealing = false
     }
 
-    private fun resolveLog(line: String?) {
-        line?.let { l ->
-            var index: Int
-            if ((l.indexOf(CURR_MODE_STR).also { index = it }) != -1) {
-                runCatching {
-                    val logTime = LocalTime.parse(l.substring(2, 18), formatter)
-                    val nowTime = LocalTime.now()
-                    val logDiffTime =
-                        Duration.between(logTime, nowTime).toMillis()
-                    if (logDiffTime > 1500) {
-                        log.warn { "${GAME_MODE_LOG_NAME}日志实际打印时间与输出时间相差过大，diff:${logDiffTime}，log:${l}，logTime:${logTime}，nowTime:${nowTime}" }
-                    }
-                }.onFailure {
-                    log.warn { "日志打印时间解析出错" }
+    internal fun applyModeChange(change: ScreenModeChange) {
+        val mode = ModeEnum.fromString(change.name)
+        if (change.current) {
+            runCatching {
+                val logTime = LocalTime.parse(change.line.substring(2, 18), formatter)
+                val nowTime = LocalTime.now()
+                val logDiffTime = Duration.between(logTime, nowTime).toMillis()
+                if (logDiffTime > 1500) {
+                    log.warn { "${GAME_MODE_LOG_NAME}日志实际打印时间与输出时间相差过大，diff:${logDiffTime}，log:${change.line}，logTime:${logTime}，nowTime:${nowTime}" }
                 }
-                Mode.currMode = ModeEnum.fromString(l.substring(index + CURR_MODE_STR_LEN))
-            } else if ((l.indexOf(NEXT_MODE_STR).also { index = it }) != -1) {
-                val blankIndex = l.indexOf(" ", index)
-                Mode.nextMode = ModeEnum.fromString(l.substring(index + NEXT_MODE_STR_LEN, blankIndex))
-            } else if (l.contains("OnDestroy()")) {
-                Thread.sleep(2000)
-                GameUtil.isAliveOfGame().isFalse {
-                    log.info { "检测到游戏关闭，准备重启游戏" }
-                    Core.restart()
-                }
+            }.onFailure {
+                log.warn { "日志打印时间解析出错" }
+            }
+            Mode.confirmMode(mode)
+        } else {
+            Mode.expectMode(mode, leavingJournal = change.previous.equals(ModeEnum.JOURNAL.name, ignoreCase = true))
+        }
+    }
+
+    private fun resolveOtherLog(line: String) {
+        if (line.contains("OnDestroy()")) {
+            Thread.sleep(2000)
+            GameUtil.isAliveOfGame().isFalse {
+                log.info { "检测到游戏关闭，准备重启游戏" }
+                Core.restart()
             }
         }
     }

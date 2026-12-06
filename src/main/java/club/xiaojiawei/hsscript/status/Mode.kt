@@ -54,13 +54,19 @@ object Mode {
     }
 
     @Volatile
-    var nextMode: ModeEnum? = null
+    var transitionPending: Boolean = false
+        private set
+
+    private var nextMode: ModeEnum? = null
         set(value) {
             if (value == field) return
             stopTask()
             field = value
             if (value == null) return
             log.info { "准备进入【${value.comment}】" }
+            // The journal strategy clicks only after it loads and waits for a
+            // confirmed scene change after clicking Back.
+            if (value == ModeEnum.JOURNAL || currMode == ModeEnum.JOURNAL) return
             nextModeTimeoutTask = EXTRA_THREAD_POOL.schedule({
                 if (currMode != value) {
                     log.warn { "日志长时间未打印已进入${value.comment}，默认已经进入" }
@@ -82,10 +88,24 @@ object Mode {
     @Volatile
     var prevMode: ModeEnum? = null
 
+    fun expectMode(mode: ModeEnum?, leavingJournal: Boolean) {
+        transitionPending = true
+        // The listener may start after JOURNAL has already begun to unload.
+        if (currMode == null && leavingJournal) {
+            currMode = ModeEnum.JOURNAL
+        }
+        nextMode = mode
+    }
+
+    fun confirmMode(mode: ModeEnum?) {
+        currMode = mode
+        nextMode = null
+        transitionPending = false
+    }
+
     fun reset() {
-        currMode?.let {
-            currMode = null
-            nextMode = null
+        if (currMode != null || transitionPending) {
+            confirmMode(null)
             prevMode = null
             log.info { "已重置模式状态" }
         }
