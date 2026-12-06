@@ -3584,6 +3584,14 @@
       ]
     },
     {
+      "type": "club.xiaojiawei.hsscript.strategy.mode.JournalModeStrategy",
+      "fields": [
+        {
+          "name": "INSTANCE"
+        }
+      ]
+    },
+    {
       "type": "club.xiaojiawei.hsscript.strategy.mode.LettuceMapModeStrategy",
       "fields": [
         {
